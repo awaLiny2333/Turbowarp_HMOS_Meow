@@ -330,6 +330,84 @@
   };
 
   // ------------------------------------------------------------------
+  // 编辑器"完全显示"检测（冷启动时间线打点：pageEnd → 编辑器可用）
+  // 两阶段：先等 gui loading 屏出现（loadProject 开始）→ 再等其消失（项目构建完成）
+  // ------------------------------------------------------------------
+  var editorReadyTimer = null;
+  var editorReadyT0 = 0;
+
+  function watchEditorReady(tag) {
+    if (editorReadyTimer !== null) {
+      return;
+    }
+    editorReadyT0 = performance.now();
+    var phase = 0; // 0: 等 loading 出现；1: 等 loading 消失
+    var tries = 0;
+    editorReadyTimer = setInterval(function () {
+      tries++;
+      var loadingVisible = false;
+      var loadingEls = [];
+      try {
+        loadingEls = document.querySelectorAll('[class*="loading"]');
+        for (var i = 0; i < loadingEls.length; i++) {
+          var el = loadingEls[i];
+          if (el && el.style && el.style.display !== 'none' && el.offsetParent !== null) {
+            loadingVisible = true;
+            break;
+          }
+        }
+      } catch (e) {
+        loadingVisible = false;
+      }
+      // 探针：前 2 次与 50 次打印 DOM 中 loading 元素详情（诊断检测目标）
+      if (tries === 1 || tries === 2 || tries === 50) {
+        var info = [];
+        try {
+          for (var j = 0; j < loadingEls.length; j++) {
+            var le = loadingEls[j];
+            info.push(String(le.className || le.id || '?').substring(0, 60) +
+              '|visible=' + (le.offsetParent !== null));
+          }
+        } catch (e) {
+          info.push('probe-error');
+        }
+        try {
+          console.log('[tw-perf] loading-probe tries=' + tries + ' visible=' + loadingVisible +
+            ' els=' + loadingEls.length + ' ' + JSON.stringify(info));
+        } catch (e) {
+          // ignore
+        }
+      }
+      if (phase === 0) {
+        if (loadingVisible) {
+          phase = 1;
+        } else if (tries > 100) {
+          // 10s 未出现 loading：直接进入消失阶段（兼容无 loading 的加载路径）
+          phase = 1;
+        }
+      } else {
+        var menuBar = null;
+        try {
+          menuBar = document.querySelector('[class*="menu-bar"], [class*="menuBar"]');
+        } catch (e) {
+          menuBar = null;
+        }
+        if ((!loadingVisible && !!menuBar) || tries > 600) {
+          // 60s 上限
+          clearInterval(editorReadyTimer);
+          editorReadyTimer = null;
+          try {
+            console.log('[tw-perf] editor-ready ' + tag + ' ms=' +
+              Math.round((performance.now() - editorReadyT0) * 10) / 10 + ' tries=' + tries);
+          } catch (e) {
+            // ignore
+          }
+        }
+      }
+    }, 100);
+  }
+
+  // ------------------------------------------------------------------
   // 打开项目（shim -> native -> shim）
   // ------------------------------------------------------------------
   /**
@@ -374,6 +452,7 @@
         initialFileState = { id: id2 };
         flushInitialFileResolvers();
         log('native zip open (inject):', id2, name2);
+        watchEditorReady('native-zip-inject');
       }
       return;
     }
@@ -387,6 +466,7 @@
     openedFiles[id] = { name: name, json: json, type: 'file' };
     savedHandles[id] = { name: name };
     log('native zip open:', id, name);
+    watchEditorReady('native-zip');
     p.resolve({ id: id, name: name });
   };
 
@@ -703,6 +783,7 @@
       pendingOpen = null;
       savedHandles[fileId] = { name: fileName };
       log('chunk open done:', fileId, fileName);
+      watchEditorReady('chunk');
       p.resolve({ id: fileId, name: fileName });
     } else if (initialFileState === undefined) {
       // 恢复/文件关联注入：通知 native 拉取完成（恢复点场景删除对应文件）

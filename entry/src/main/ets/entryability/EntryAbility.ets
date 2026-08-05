@@ -13,9 +13,11 @@
  * limitations under the License.
  */
 
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, ConfigurationConstant, UIAbility, Want, common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
 import { SettingsStore } from '../data/SettingsStore';
 import { RestorePointStore } from '../data/RestorePointStore';
 import { RestorePointService } from '../service/RestorePointService';
@@ -26,6 +28,20 @@ import { FileService } from '../service/FileService';
 
 const DOMAIN = 0x0000;
 const TAG: string = 'EntryAbility';
+
+/** 冷启动时间戳落盘（与 Index 的 perfT0/pageEnd 时间戳对比，量化启动各段耗时） */
+function appendPerfLog(context: common.UIAbilityContext, line: string): void {
+  try {
+    const file: fs.File = fs.openSync(context.filesDir + '/perf.log',
+      fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.APPEND);
+    const text: string = '[' + new Date().toISOString() + '] ' + line + '\n';
+    const bytes: Uint8Array = new util.TextEncoder().encodeInto(text);
+    fs.writeSync(file.fd, bytes.buffer);
+    fs.closeSync(file);
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'appendPerfLog failed: %{public}s', JSON.stringify(err));
+  }
+}
 
 export default class EntryAbility extends UIAbility {
   /** 进程内存活实例计数（multiton 多窗口）：最后一个实例销毁时才清理恢复点 */
@@ -62,6 +78,11 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     EntryAbility.liveInstances++;
     hilog.info(DOMAIN, TAG, 'Ability onCreate, live instances: %{public}d', EntryAbility.liveInstances);
+    try {
+      appendPerfLog(this.context, 'ability onCreate');
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'perf log failed: %{public}s', JSON.stringify(err));
+    }
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
@@ -131,6 +152,11 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageCreate');
+    try {
+      appendPerfLog(this.context, 'ability onWindowStageCreate');
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'perf log failed: %{public}s', JSON.stringify(err));
+    }
 
     // 注册本实例主窗口句柄（多窗口下 EditorBridge 按 context 取回本窗口，避免 getLastWindow 错窗）
     try {
