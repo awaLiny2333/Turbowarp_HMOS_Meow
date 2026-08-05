@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001B0F0E0A5390678049E34482DFF45D2B20C3CAC83A52800560ACF70305A834A81C8F6008BA135CB5",
+          "profile": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.p12",
+          "storePassword": "0000001B56622F14C9D562359072B713FA4BF9D9F25B0BB613F1CC94FA339FBED256AC4CE62E299864C85A"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "targetSdkVersion": "6.1.1(24)",
+        "compatibleSdkVersion": "6.1.1(24)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug",
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

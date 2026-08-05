@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "TurboWarp 编辑器模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "TurboWarp 离线 Scratch 编辑器"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Turbowarpeow"
+    },
+    {
+      "name": "reason_for_camera",
+      "value": "访问摄像头用于视频侦测、人脸侦测等扩展功能"
+    },
+    {
+      "name": "reason_for_microphone",
+      "value": "访问麦克风用于录音、响度侦测等扩展功能"
+    }
+  ]
+}

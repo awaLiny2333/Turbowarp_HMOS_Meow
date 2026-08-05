@@ -1,0 +1,11 @@
+{
+  "modelVersion": "26.0.0",
+  "description": "TurboWarp Desktop 的 HarmonyOS 移植：ArkTS 壳 + ArkWeb 托管上游编辑器 bundle + JS 桥接（GPL-3.0）",
+  "license": "GPL-3.0",
+  "dependencies": {
+  },
+  "devDependencies": {
+    "@ohos/hypium": "1.0.25",
+    "@ohos/hamock": "1.0.0"
+  }
+}
