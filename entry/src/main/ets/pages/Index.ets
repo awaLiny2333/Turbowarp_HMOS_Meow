@@ -247,10 +247,36 @@ struct Index {
           this.registerHttpsSchemeHandler();
         })
         .onInterceptRequest((event: OnInterceptRequestEvent): WebResourceResponse | undefined => {
+          const reqUrl: string = event.request.getRequestUrl();
+          // 项目 asset 优先：assets.scratch.mit.edu/<md5> 先查原生解压的项目资源，未命中回落 library-files
+          const host: string = BundleInterceptService.parseHost(reqUrl);
+          if (host === 'assets.scratch.mit.edu' || host === 'cdn.assets.scratch.mit.edu') {
+            const assetName: string = BundleInterceptService.parseAssetName(
+              BundleInterceptService.parsePath(reqUrl));
+            if (assetName !== '') {
+              const dot: number = assetName.indexOf('.');
+              const md5: string = dot > 0 ? assetName.substring(0, dot) : '';
+              if (md5 !== '') {
+                const data: ArrayBuffer | undefined = this.bridge.getProjectAsset(md5);
+                if (data !== undefined) {
+                  const resp: WebResourceResponse = new WebResourceResponse();
+                  resp.setResponseMimeType('application/octet-stream');
+                  resp.setResponseCode(200);
+                  // 跨域 fetch 必需 CORS 头（与 library-files 路径一致）
+                  resp.setResponseHeader([
+                    { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+                    { headerKey: 'Access-Control-Allow-Methods', headerValue: 'GET, POST, OPTIONS' },
+                    { headerKey: 'Access-Control-Allow-Headers', headerValue: '*' }
+                  ]);
+                  resp.setResponseData(data);
+                  return resp;
+                }
+              }
+            }
+          }
           // 大文件直读通道（同源 fetch）：
           //   /chunkread/<fileId>              → 全量（旧格式，兼容）
           //   /chunkread/<fileId>/<start>/<len> → 按偏移读片（并发分片）
-          const reqUrl: string = event.request.getRequestUrl();
           const marker: string = '/chunkread/';
           const mIdx: number = reqUrl.indexOf(marker);
           if (mIdx >= 0) {

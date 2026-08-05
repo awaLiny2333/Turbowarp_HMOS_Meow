@@ -9,9 +9,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { bundleManager, common, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { fileIo as fs } from '@kit.CoreFileKit';
-import { util } from '@kit.ArkTS';
-import { BusinessError } from '@kit.BasicServicesKit';
-import { Constants } from '../common/Constants';
+import { taskpool, util } from '@kit.ArkTS';
+import { BusinessError, zlib } from '@kit.BasicServicesKit';
+import { Constants, TextUtils } from '../common/Constants';
 import { WindowProvider } from '../common/WindowProvider';
 import { DesktopSettings } from '../model/DesktopSettings';
 import { PlatformInfo, ProjectFile, SaveOutcome, SaveResult, ChunkedSave, ChunkSource } from '../model/BridgeProtocol';
@@ -22,6 +22,40 @@ import { RestorePointStore } from '../data/RestorePointStore';
 
 const DOMAIN: number = 0x0006;
 const TAG: string = 'EditorBridge';
+
+// ------------------------------------------------------------------
+// asset 预读缓存（taskpool 多线程并行读取，多核利用）：
+// 打开项目解压完成后，后台并行读全部 asset 文件到内存 Map，
+// asset 请求命中内存（~0.1ms）而非串行磁盘 IO（~1.9ms）
+// ------------------------------------------------------------------
+
+/** taskpool 并行读文件任务：md5s/paths 平行数组，返回对齐的 ArrayBuffer 列表
+ *  （失败项为空 ArrayBuffer(0)，调用方按 index 配对 md5 跳过）。
+ *  @Concurrent 限制：仅可用 import 变量与局部变量/参数，故用基础类型数组 */
+@Concurrent
+function readAssetFiles(md5s: string[], paths: string[]): Array<ArrayBuffer> {
+  const out: Array<ArrayBuffer> = new Array<ArrayBuffer>(md5s.length);
+  for (let i = 0; i < md5s.length; i++) {
+    try {
+      const file: fs.File = fs.openSync(paths[i], fs.OpenMode.READ_ONLY);
+      try {
+        const stat = fs.statSync(file.fd);
+        if (stat.size > 0) {
+          const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+          const read: number = fs.readSync(file.fd, buf);
+          out[i] = read === stat.size ? buf : new ArrayBuffer(0);
+        } else {
+          out[i] = new ArrayBuffer(0);
+        }
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (e) {
+      out[i] = new ArrayBuffer(0);
+    }
+  }
+  return out;
+}
 
 /**
  * 桥接对象：经 Web 组件 javaScriptProxy 以 window.turbowarpNative 注入。
@@ -51,6 +85,75 @@ export class EditorBridge {
   private restoreTimedOut: boolean = false;
   /** 保存全流程计时起点（saveChunkPrepare 时记录，saveChunkEnd 落盘） */
   private saveT0: number = 0;
+  /** 原生解压打开：当前项目解压目录（asset 按需读取）与临时 zip（下次打开时清理） */
+  private projectAssetDir: string | undefined = undefined;
+  private projectZipPath: string | undefined = undefined;
+  /** asset 加载统计（打开后 10s 落盘，评估 asset 阶段瓶颈） */
+  private assetHits: number = 0;
+  private assetMs: number = 0;
+  private assetMiss: number = 0;
+  private assetDumpTimer: number = -1;
+  /** asset 预读缓存（taskpool 并行读入内存；换项目时清空） */
+  private assetCache: Map<string, ArrayBuffer> = new Map<string, ArrayBuffer>();
+  private prefetchGen: number = 0;
+
+  /** 打开成功后调度 asset 统计落盘（10s 后；asset 加载集中在这段时间） */
+  private scheduleAssetPerfDump(): void {
+    if (this.assetDumpTimer >= 0) {
+      clearTimeout(this.assetDumpTimer);
+    }
+    this.assetHits = 0;
+    this.assetMs = 0;
+    this.assetMiss = 0;
+    this.assetDumpTimer = setTimeout(() => {
+      this.appendPerfLog('asset stats hits=' + this.assetHits + ' ms=' + this.assetMs +
+        ' avgMs=' + (this.assetHits > 0 ? Math.round(this.assetMs / this.assetHits * 10) / 10 : 0) +
+        ' miss=' + this.assetMiss + ' cached=' + this.assetCache.size);
+      this.assetDumpTimer = -1;
+    }, 10000);
+  }
+
+  /** 后台并行预读 asset 文件到内存缓存（多核利用：串行 924 次磁盘 IO → 并行一次读完）。
+   *  分片提交 taskpool 任务；任务完成时校验代数（换项目则丢弃结果） */
+  private startAssetPrefetch(dir: string): void {
+    const gen: number = ++this.prefetchGen;
+    this.assetCache.clear();
+    try {
+      const names: string[] = fs.listFileSync(dir);
+      const md5s: string[] = [];
+      const paths: string[] = [];
+      for (let i = 0; i < names.length; i++) {
+        const dot: number = names[i].indexOf('.');
+        if (dot === 32) {
+          md5s.push(names[i].substring(0, 32));
+          paths.push(dir + '/' + names[i]);
+        }
+      }
+      // 分片提交（每片 120 个文件 → 6-8 个并行任务）
+      const CHUNK: number = 120;
+      for (let i = 0; i < md5s.length; i += CHUNK) {
+        const chunkMd5s: string[] = md5s.slice(i, i + CHUNK);
+        const chunkPaths: string[] = paths.slice(i, i + CHUNK);
+        const g: number = gen;
+        taskpool.execute(readAssetFiles, chunkMd5s, chunkPaths).then((res: Object) => {
+          if (g !== this.prefetchGen) {
+            return; // 已切换项目：丢弃
+          }
+          const datas: Array<ArrayBuffer> = res as Array<ArrayBuffer>;
+          for (let j = 0; j < datas.length; j++) {
+            if (datas[j].byteLength > 0) {
+              this.assetCache.set(chunkMd5s[j], datas[j]);
+            }
+          }
+        }).catch((err: Error) => {
+          hilog.warn(DOMAIN, TAG, 'asset prefetch task failed: %{public}s', err.message);
+        });
+      }
+      hilog.info(DOMAIN, TAG, 'asset prefetch started: %{public}d files', md5s.length);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'startAssetPrefetch failed: %{public}s', JSON.stringify(err));
+    }
+  }
   /** 应用版本（init 时异步缓存自 bundleManager；兜底 '1.0.0'） */
   private appVersion: string = '1.0.0';
 
@@ -107,7 +210,7 @@ export class EditorBridge {
   // ==================================================================
 
   /** 触发原生文件选择器（.sb3/.sb2/.sb/.turbo），结果经 __twOnOpenProject 回调。
-   *  大文件分块读取（不预载全量）：发起 __twOnChunkBegin，shim 拉取 takeChunk 拼接 */
+   *  优先原生解压（decompressFile → project.json 直推）；失败降级分块读取 */
   openProject(): void {
     this.fileService.selectProject().then((project: ProjectFile | undefined) => {
       if (project === undefined) {
@@ -117,16 +220,23 @@ export class EditorBridge {
       // 桥接文件 id 由 native 生成并回传 web（shim 在保存时原样回传以实现覆盖保存）
       const fileId: string = 'open_' + Date.now() + '_' + (EditorBridge.openSeq++);
       this.fileService.registerOpenedUri(fileId, project.uri);
-      this.chunkSources.set(fileId, {
-        kind: 'file',
-        uri: project.uri,
-        totalBytes: project.size
+      this.tryOpenWithNativeZip(project.uri, project.name, fileId, '').then((ok: boolean) => {
+        if (ok) {
+          return;
+        }
+        // 降级：分块读取（旧通道）
+        this.chunkSources.set(fileId, {
+          kind: 'file',
+          uri: project.uri,
+          totalBytes: project.size
+        });
+        hilog.info(DOMAIN, TAG, 'project opened (chunked fallback): %{public}s size=%{public}d',
+          project.name, project.size);
+        const script: string = 'window.__twOnChunkBegin && window.__twOnChunkBegin(' +
+          JSON.stringify(fileId) + ',' + JSON.stringify(project.name) + ',' +
+          project.size + ')';
+        this.runJs(script);
       });
-      hilog.info(DOMAIN, TAG, 'project opened (chunked): %{public}s size=%{public}d', project.name, project.size);
-      const script: string = 'window.__twOnChunkBegin && window.__twOnChunkBegin(' +
-        JSON.stringify(fileId) + ',' + JSON.stringify(project.name) + ',' +
-        project.size + ')';
-      this.runJs(script);
     }).catch((err: Error) => {
       hilog.error(DOMAIN, TAG, 'openProject failed: %{public}s', err.message);
       this.runJs('window.__twOnOpenProjectError && window.__twOnOpenProjectError(' +
@@ -138,25 +248,231 @@ export class EditorBridge {
   // 分块读取通道（native → web）：openProject / 文件关联 / 恢复点恢复
   // ==================================================================
 
-  /** 文件关联/恢复点恢复：按 uri 源分块发起（不预载全量）。
-   *  restoreId 非空（恢复点恢复）：shim 拉取完成（chunkApplied）后才删除恢复点文件，
-   *  拉取失败则不删（数据保留，下次可再恢复）。
+  /** 递归删除目录（fileIo rmdirSync 不支持 recursive） */
+  private removeDirRecursive(path: string): void {
+    try {
+      const names: string[] = fs.listFileSync(path);
+      for (let i = 0; i < names.length; i++) {
+        const p: string = path + '/' + names[i];
+        try {
+          const stat = fs.statSync(p);
+          if (stat.isDirectory()) {
+            this.removeDirRecursive(p);
+          } else {
+            try {
+              fs.unlinkSync(p);
+            } catch (e) {
+              // ignore
+            }
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+      try {
+        fs.rmdirSync(path);
+      } catch (e) {
+        // ignore
+      }
+    } catch (e) {
+      // ignore（目录不存在等）
+    }
+  }
+
+  /** 原生解压打开（快通道）：复制到沙箱 → decompressFile 全量解压 → project.json 直推 renderer。
+   *  成功返回 true；失败（非 zip/损坏/异常）返回 false 由调用方降级。
+   *  restoreId 非空：解压成功即删除恢复点文件（等价 chunkApplied 语义） */
+  private async tryOpenWithNativeZip(uri: string, fileName: string, fileId: string,
+    restoreId: string): Promise<boolean> {
+    const ctx: common.UIAbilityContext | undefined = this.context;
+    if (ctx === undefined) {
+      return false;
+    }
+    const t0: number = Date.now();
+    const zipPath: string = ctx.cacheDir + '/.twproj_' + fileId + '.sb3';
+    const destDir: string = ctx.cacheDir + '/.twproj_' + fileId + '_x';
+    try {
+      // 1. 尝试直接解压文档 uri（支持则省去复制 90MB）；失败（不支持 uri）→ 复制后解压
+      this.removeDirRecursive(destDir);
+      fs.mkdirSync(destDir);
+      let copyMs: number = 0;
+      try {
+        await zlib.decompressFile(uri, destDir);
+      } catch (uriErr) {
+        // uri 直解失败：清空可能的部分解压残留，回退复制路径
+        this.removeDirRecursive(destDir);
+        fs.mkdirSync(destDir);
+        const tCopy: number = Date.now();
+        this.streamCopyTo(uri, zipPath);
+        copyMs = Date.now() - tCopy;
+        await zlib.decompressFile(zipPath, destDir);
+      }
+      // 3. 读 project.json（sb3 必需；非 zip/损坏 → 降级）
+      const pjPath: string = destDir + '/project.json';
+      const pjStat = fs.statSync(pjPath);
+      if (pjStat.size <= 0 || pjStat.size > 64 * 1024 * 1024) {
+        throw new Error('project.json invalid size');
+      }
+      const pjBuf: ArrayBuffer = new ArrayBuffer(pjStat.size);
+      const pjFile: fs.File = fs.openSync(pjPath, fs.OpenMode.READ_ONLY);
+      let pjRead: number = 0;
+      try {
+        pjRead = fs.readSync(pjFile.fd, pjBuf);
+      } finally {
+        fs.closeSync(pjFile);
+      }
+      if (pjRead !== pjStat.size) {
+        throw new Error('project.json short read');
+      }
+      const pjText: string = TextUtils.bytesToString(new Uint8Array(pjBuf));
+      // 4. 清理上一次项目（asset 目录/临时 zip），注册新项目资源
+      this.cleanupPrevProject();
+      this.projectAssetDir = destDir;
+      this.projectZipPath = zipPath;
+      if (restoreId !== '') {
+        try {
+          RestorePointService.getInstance().deleteRestorePoint(restoreId);
+          hilog.info(DOMAIN, TAG, 'restore point consumed (native zip): %{public}s', restoreId);
+        } catch (e) {
+          // ignore
+        }
+      }
+      hilog.info(DOMAIN, TAG, 'native zip open ok: %{public}s zipMs=%{public}d', fileName, Date.now() - t0);
+      // 落盘：解压耗时 + 解压目录条目结构（诊断 asset 匹配问题）
+      let dirCount: number = 0;
+      let dirSample: string = '';
+      try {
+        const names: string[] = fs.listFileSync(destDir);
+        dirCount = names.length;
+        for (let i = 0; i < names.length && i < 3; i++) {
+          dirSample += names[i] + ';';
+        }
+      } catch (e) {
+        // ignore
+      }
+      this.appendPerfLog('native zip open ok file=' + fileName + ' zipMs=' + (Date.now() - t0) +
+        ' copyMs=' + copyMs + ' entries=' + dirCount + ' sample=' + dirSample);
+      const script: string = 'window.__twOnOpenProjectNative && window.__twOnOpenProjectNative(' +
+        JSON.stringify(pjText) + ',' + JSON.stringify(fileName) + ',' + JSON.stringify(fileId) + ')';
+      this.runJs(script);
+      // asset 预读缓存（后台并行，多核利用）+ 加载统计
+      this.startAssetPrefetch(destDir);
+      this.scheduleAssetPerfDump();
+      return true;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'native zip open failed (fallback chunk): %{public}s',
+        err instanceof Error ? err.message : JSON.stringify(err));
+      this.appendPerfLog('native zip open FAILED file=' + fileName + ' zipMs=' + (Date.now() - t0) +
+        ' err=' + (err instanceof Error ? err.message : JSON.stringify(err)));
+      // 清理失败残留
+      try {
+        fs.unlinkSync(zipPath);
+      } catch (e) {
+        // ignore
+      }
+      try {
+        this.removeDirRecursive(destDir);
+      } catch (e) {
+        // ignore
+      }
+      return false;
+    }
+  }
+
+  /** 清理上一次项目的解压目录与临时 zip（新项目注册前调用） */
+  private cleanupPrevProject(): void {
+    const dir: string | undefined = this.projectAssetDir;
+    const zip: string | undefined = this.projectZipPath;
+    this.projectAssetDir = undefined;
+    this.projectZipPath = undefined;
+    // 预读缓存失效（代数递增使未完成任务丢弃结果）
+    this.prefetchGen++;
+    this.assetCache.clear();
+    try {
+      if (dir !== undefined) {
+        this.removeDirRecursive(dir);
+      }
+    } catch (e) {
+      // ignore
+    }
+    try {
+      if (zip !== undefined) {
+        fs.unlinkSync(zip);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  /** 按 md5 读取 asset（拦截器 assets 域优先查询）：先命中预读内存缓存，未命中磁盘读兜底 */
+  getProjectAsset(md5: string): ArrayBuffer | undefined {
+    const t0: number = Date.now();
+    // 1. 预读内存缓存命中（~0.1ms）
+    const cached: ArrayBuffer | undefined = this.assetCache.get(md5);
+    if (cached !== undefined) {
+      this.assetHits++;
+      this.assetMs += Date.now() - t0;
+      return cached;
+    }
+    // 2. 磁盘读兜底（预读未完成/预读失败）
+    const dir: string | undefined = this.projectAssetDir;
+    if (dir === undefined || md5 === '' || md5.length !== 32) {
+      return undefined;
+    }
+    try {
+      const names: string[] = fs.listFileSync(dir);
+      for (let i = 0; i < names.length; i++) {
+        if (names[i].startsWith(md5 + '.')) {
+          const path: string = dir + '/' + names[i];
+          const stat = fs.statSync(path);
+          const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+          const file: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+          try {
+            const read: number = fs.readSync(file.fd, buffer);
+            if (read !== stat.size) {
+              return undefined;
+            }
+          } finally {
+            fs.closeSync(file);
+          }
+          this.assetHits++;
+          this.assetMs += Date.now() - t0;
+          return buffer;
+        }
+      }
+      this.assetMiss++;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'getProjectAsset(%{public}s) failed: %{public}s', md5, JSON.stringify(err));
+      this.assetMiss++;
+    }
+    return undefined;
+  }
+
+  /** 文件关联/恢复点恢复：优先原生解压（decompressFile → project.json 直推）；
+   *  失败降级分块读取（__twOnChunkBegin）。
+   *  restoreId 非空（恢复点恢复）：原生解压成功即删除恢复点文件（等价 chunkApplied 语义）。
    *  restoreId 为空（文件关联打开）：注册 openedUris（Ctrl+S 直接覆盖原文件，免弹框）。
-   *  @returns Promise<boolean>：runJavaScript 成功执行（分块流程已启动）为 true */
-  pushRestoreDataUri(fileName: string, uri: string, totalBytes: number, restoreId: string): Promise<boolean> {
+   *  @returns Promise<boolean>：runJavaScript 成功执行（原生/分块流程已启动）为 true */
+  async pushRestoreDataUri(fileName: string, uri: string, totalBytes: number, restoreId: string): Promise<boolean> {
     if (uri === '' || totalBytes <= 0) {
       this.runJs('window.__twOnNoRestore && window.__twOnNoRestore()');
-      return Promise.resolve(false);
+      return false;
     }
     const fileId: string = 'chunk_' + Date.now() + '_' + (EditorBridge.openSeq++);
-    this.chunkSources.set(fileId, { kind: 'file', uri: uri, totalBytes: totalBytes });
     if (restoreId !== '') {
       this.chunkRestoreMap.set(fileId, restoreId);
     } else {
       // 文件关联打开：Ctrl+S 覆盖原文件（与打开项目的 smart-save 语义一致）
       this.fileService.registerOpenedUri(fileId, uri);
     }
-    hilog.info(DOMAIN, TAG, 'chunked restore data: %{public}s size=%{public}d', fileName, totalBytes);
+    // 原生解压优先（快通道）
+    const ok: boolean = await this.tryOpenWithNativeZip(uri, fileName, fileId, restoreId);
+    if (ok) {
+      return true;
+    }
+    // 降级：分块读取
+    this.chunkSources.set(fileId, { kind: 'file', uri: uri, totalBytes: totalBytes });
+    hilog.info(DOMAIN, TAG, 'chunked restore data (fallback): %{public}s size=%{public}d', fileName, totalBytes);
     const script: string = 'window.__twOnChunkBegin && window.__twOnChunkBegin(' +
       JSON.stringify(fileId) + ',' + JSON.stringify(fileName) + ',' + totalBytes + ')';
     return this.runJsResult(script);

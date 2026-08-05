@@ -357,6 +357,39 @@
     p.resolve({ id: id, name: name });
   };
 
+  /** native 原生解压打开成功回调：project.json 文本直推（renderer loadProject 自动识别 json，
+   *  绕开 JSZip 解压；asset 由 native 拦截器按需提供）。
+   *  @param {string} json project.json 内容
+   *  @param {string} fileName 文件名（含扩展名）
+   *  @param {string} fileId 桥接文件 id */
+  window.__twOnOpenProjectNative = function (json, fileName, fileId) {
+    var p = pendingOpen;
+    if (!p) {
+      // 非交互打开（文件关联/恢复点）：走 initialFileState 注入路径
+      if (initialFileState === undefined) {
+        var id2 = (typeof fileId === 'string' && fileId.length > 0) ? fileId : ('twOpen_' + (++openCounter));
+        var name2 = (typeof fileName === 'string' && fileName.length > 0) ? fileName : 'project.sb3';
+        openedFiles[id2] = { name: name2, json: json, type: 'file' };
+        savedHandles[id2] = { name: name2 };
+        initialFileState = { id: id2 };
+        flushInitialFileResolvers();
+        log('native zip open (inject):', id2, name2);
+      }
+      return;
+    }
+    pendingOpen = null;
+    if (typeof json !== 'string' || json.length === 0) {
+      p.reject(new Error('Empty project json'));
+      return;
+    }
+    var id = (typeof fileId === 'string' && fileId.length > 0) ? fileId : ('twOpen_' + (++openCounter));
+    var name = (typeof fileName === 'string' && fileName.length > 0) ? fileName : 'project.sb3';
+    openedFiles[id] = { name: name, json: json, type: 'file' };
+    savedHandles[id] = { name: name };
+    log('native zip open:', id, name);
+    p.resolve({ id: id, name: name });
+  };
+
   window.__twOnOpenProjectError = function (message) {
     var p = pendingOpen;
     if (!p) {
@@ -492,6 +525,14 @@
       var f = openedFiles[id];
       if (!f) {
         throw new Error('File "' + id + '" not found');
+      }
+      // 原生解压路径：project.json 文本直传（renderer loadProject 自动识别 json）
+      if (f.json !== undefined) {
+        return {
+          name: f.name,
+          type: f.type || 'file',
+          data: f.json
+        };
       }
       // bytes 模式（分块读取，避免再次 base64 解码峰值）
       if (f.bytes) {
