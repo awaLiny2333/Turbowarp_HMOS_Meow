@@ -578,14 +578,17 @@ export class EditorBridge {
       return false;
     }
     try {
-      // 无 offset 顺序写（从当前文件指针追加）；WriteOptions.offset 为文件偏移语义不可用
+      // 无 offset 顺序写（从当前文件指针追加）；WriteOptions.offset 为文件偏移语义不可用。
+      // 首写直接传 data（零 slice 拷贝），短写续写才 slice（罕见；与 readRange 模式对称）
       let offset: number = 0;
+      let first: boolean = true;
       while (offset < data.byteLength) {
-        const w: number = fs.writeSync(st.fd, data.slice(offset));
+        const w: number = fs.writeSync(st.fd, first ? data : data.slice(offset));
         if (w <= 0) {
           return false;
         }
         offset += w;
+        first = false;
       }
       return true;
     } catch (err) {
