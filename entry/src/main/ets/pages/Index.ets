@@ -38,6 +38,12 @@ struct Index {
   /** 启动性能剖析：页面加载时间线（PERF 标记） */
   private perfT0: number = 0;
 
+  /** onConsole 转发限流（防编辑器/扩展高频 console 导致 getMessage 拷贝 + 文件写开销） */
+  private consoleWindowT0: number = 0;
+  private consoleForwardCount: number = 0;
+  private static readonly CONSOLE_WINDOW_MS: number = 10000;
+  private static readonly CONSOLE_FWD_LIMIT: number = 100;
+
   /** PERF 摘要追加到 <filesDir>/perf.log（hdc file recv 拉取，绕开 hilog 缓冲竞争） */
   private appendPerf(line: string): void {
     try {
@@ -377,6 +383,16 @@ struct Index {
           this.handlePermissionRequest(event);
         })
         .onConsole((event: OnConsoleEvent): boolean => {
+          // 转发限流：10s 窗口内最多转发 100 条（超出静默，避免 getMessage 拷贝/文件写开销）
+          const now: number = Date.now();
+          if (now - this.consoleWindowT0 > Index.CONSOLE_WINDOW_MS) {
+            this.consoleWindowT0 = now;
+            this.consoleForwardCount = 0;
+          }
+          if (this.consoleForwardCount >= Index.CONSOLE_FWD_LIMIT) {
+            return false;
+          }
+          this.consoleForwardCount++;
           // 转发 shim 日志到 perf.log（绕开 hilog 缓冲竞争）
           const msg: string = event.message.getMessage();
           if (msg.indexOf('[tw-perf-chunk]') >= 0 || msg.indexOf('[tw-perf]') >= 0 ||

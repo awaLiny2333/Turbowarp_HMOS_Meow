@@ -359,8 +359,8 @@
       } catch (e) {
         loadingVisible = false;
       }
-      // 探针：前 2 次与 50 次打印 DOM 中 loading 元素详情（诊断检测目标）
-      if (tries === 1 || tries === 2 || tries === 50) {
+      // 探针：仅首轮打印 DOM 中 loading 元素详情（诊断检测目标；已定位，保留 1 次供回归）
+      if (tries === 1) {
         var info = [];
         try {
           for (var j = 0; j < loadingEls.length; j++) {
@@ -502,8 +502,7 @@
       // 保存成功：写流耗时落盘（经 onConsole 转发）
       try {
         console.log('[tw-perf-chunk] save ok id=' + key + ' ipcMs=' +
-          Math.round(writePerfMs * 10) / 10 + ' chunks=' + writePerfChunks + ' total=' +
-          Math.round((writePerfMs + (writePerfMs > 0 ? 0 : 0)) * 10) / 10);
+          Math.round(writePerfMs * 10) / 10 + ' chunks=' + writePerfChunks);
       } catch (e) {
         // ignore
       }
