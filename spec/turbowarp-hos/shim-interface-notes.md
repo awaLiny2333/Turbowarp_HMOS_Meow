@@ -186,3 +186,58 @@ P0 数据安全：
 - BundleInterceptService 已实现 `extensions.turbowarp.org` 全路径映射 + `Access-Control-Allow-Origin: *` 响应头（fetch 跨域需要）；目录索引（`/xxx/` → index.html）与文档页默认扩展名（无扩展名 → .html）与上游 tw-extensions 协议行为一致。
 - Node 仿真 24 项 URL 映射用例全过；`editor/extensions/` 关键文件存在性抽查通过。
 - 运行时验证（断网打开扩展列表 → 添加内置扩展 → 积木可用）归入 Phase 5 验证阶段。
+
+---
+
+## 11. ArkWeb JS 注入/桥接通道性能对比（2026-08-06 实测存档）
+
+> 目的：记录 ArkWeb 各 JS 通信通道的效率实测数据与选型原则，供后续架构决策参考。
+> 核心结论：**传输大字节数据时，选"网络请求式"通道（拦截器），不要选"函数调用式"通道（Proxy）**——性能差一个数量级。
+
+### 11.1 通道全景与实测效率
+
+| 通道 | 方向 | 消息类型 | 实测/评估效率 | 同步性 |
+|---|---|---|---|---|
+| `javaScriptProxy` | 双向同步 | 基本类型（**ArrayBuffer 不支持**：实测被序列化为空对象） | **~27MB/s 字符串**（120MB base64 花 3.3s） | ✅ 同步 |
+| `registerJavaScriptProxy` | 双向同步 | 同 javaScriptProxy（页面加载后可注册，需 delete 防泄漏） | 同（同一机制） | ✅ |
+| `runJavaScript` / `runJavaScriptExt` | native→web | JS 代码字符串 | 中（小脚本快；传数据=字符串拼接+解析） | 异步 / Ext 可同步 |
+| `onInterceptRequest` | web 请求 → native 响应 | ArrayBuffer | **~720MB/s**（10.8MB/15ms；fetch 直读 90MB ~0.55s） | 异步（fetch） |
+| `WebSchemeHandler` | 双向 | 响应流 ByteBuffer + **请求体 HttpBodyStream** | 网络栈级（高）；**自定义 scheme 的 fetch 被 Chromium 拒绝**（"Failed to fetch"）；注册 `https` 可拦截标准请求 | 异步 |
+| `WebMessagePort` | 双向事件 | **string + ArrayBuffer** | 未实测（本项目未用）；ArrayBuffer 走结构化克隆，理论上优于字符串；**需从零设计协议** | 异步事件 |
+| `onConsole` | web→native | 字符串日志 | 轻量（本项目用于 perf.log 转发） | 异步 |
+| 生命周期事件（onPageEnd 等） | web→native | 事件对象 | 轻量 | 同步回调 |
+
+### 11.2 本项目实战踩坑记录（均有数据支撑）
+
+1. **javaScriptProxy 大字符串 = 27MB/s** → 读取/保存 base64 链路慢的元凶 → 读取改 `onInterceptRequest` 同源 fetch 直读（551ms，快 6 倍）
+2. **javaScriptProxy 返回 ArrayBuffer → JS 侧收到空对象**（不支持，序列化破坏）→ 被迫走 base64（读取降级链仍保留）
+3. **自定义 scheme（twfile://）的 fetch → "Failed to fetch"**（Chromium 拒绝非标准 scheme 的 fetch，即使注册 handler）→ 改走同源 `onInterceptRequest`
+4. **onInterceptRequest 读不了 POST body**（官方明确）→ 上传走 `WebSchemeHandler`（注册 `https` + `HttpBodyStream`）
+5. **WebSchemeHandler 注册时机**：须在 `onControllerAttached` 之后（此前调用抛 17100001）
+6. **@Concurrent 函数限制**：taskpool 并行任务只能使用 import/局部变量（不能引用文件级 class）——asset 预读与 repack 均受此约束
+7. **onInterceptRequest 响应 CORS**：跨域 fetch（assets 域）必须带 `Access-Control-Allow-Origin: *`，否则 asset 加载失败（costume 问号事故）
+
+### 11.3 选型原则（本项目最终架构）
+
+``
+小数据同步控制（设置/状态/命令）→ javaScriptProxy        （简单、同步、够用）
+大数据下载（native→web 文件/asset）→ onInterceptRequest   （720MB/s 实测）
+大数据上传（web→native 保存流）   → WebSchemeHandler https + POST body
+事件/日志（web→native）           → onConsole / runJavaScript 小脚本
+大数据双向（若未来需要）          → WebMessagePort + ArrayBuffer（未实测，理论可期）
+``
+
+### 11.4 性能分水岭
+
+**是否经过 JS 值序列化**：
+- javaScriptProxy / runJavaScript：数据转 JS 字符串/对象 → **序列化瓶颈（~27MB/s）**
+- 拦截类（onInterceptRequest / WebSchemeHandler）：数据走**网络栈内部通道**（共享内存/零序列化）→ **~720MB/s**
+- WebMessagePort ArrayBuffer：结构化克隆（介于两者之间，未实测）
+
+### 11.5 相关性能工程档案（2026-08-06 全部实测）
+
+- 打开 90MB：25s → ~3s（fetch 直读 551ms + 原生解压 0.6s + taskpool asset 预读 0ms；asset 缓存 10s 后释放防双副本内存）
+- 保存 90MB：15s → ~10.4s（fetch POST 合并写流 1.2s + DEFLATE level 1 patch + streamCopyTo 落定 0.15s）
+- 冷启动全链路：EntryAbility 时间戳 + 两阶段 editor-ready 检测（perf.log 落盘，逐段可查）
+- 已确认边界：ArkWeb JS 引擎（renderer 构建大项目 ~24.5s，vs Electron ~2.7x）+ 沙箱 IO 带宽（~85MB/s）
+- 资产：`entry/src/main/cpp/napi_init.cpp`（zip 重打包，已验证可编译运行，留作环境升级后复用）
