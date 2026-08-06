@@ -163,6 +163,13 @@ export default class EntryAbility extends UIAbility {
       windowStage.getMainWindow().then((win: window.Window): void => {
         WindowProvider.register(this.context, win);
         hilog.info(DOMAIN, TAG, 'main window registered');
+        // 沉浸式全屏：隐藏状态栏 + 导航条（须先置全屏布局，否则系统栏隐藏不生效）
+        try {
+          win.setWindowLayoutFullScreen(true);
+          win.setWindowSystemBarEnable([]);
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'immersive fullscreen failed: %{public}s', JSON.stringify(e));
+        }
       }).catch((err: BusinessError): void => {
         hilog.warn(DOMAIN, TAG, 'getMainWindow failed: %{public}s', err.message);
       });

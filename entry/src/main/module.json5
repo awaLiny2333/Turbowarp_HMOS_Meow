@@ -48,6 +48,7 @@
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "launchType": "multiton",
+        "orientation": "auto_rotation",
         "skills": [
           {
             "entities": [
