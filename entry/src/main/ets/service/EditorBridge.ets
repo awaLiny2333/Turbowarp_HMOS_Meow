@@ -97,7 +97,9 @@ export class EditorBridge {
   private assetCache: Map<string, ArrayBuffer> = new Map<string, ArrayBuffer>();
   private prefetchGen: number = 0;
 
-  /** 打开成功后调度 asset 统计落盘（10s 后；asset 加载集中在这段时间） */
+  /** 打开成功后调度 asset 统计落盘（10s 后；asset 加载集中在这段时间）。
+   *  同时清空预读缓存：asset 请求高峰已过，释放 ~100MB native 内存副本
+   *  （renderer Storage 已持有同一份数据；后续延迟请求走磁盘读兜底） */
   private scheduleAssetPerfDump(): void {
     if (this.assetDumpTimer >= 0) {
       clearTimeout(this.assetDumpTimer);
@@ -109,6 +111,8 @@ export class EditorBridge {
       this.appendPerfLog('asset stats hits=' + this.assetHits + ' ms=' + this.assetMs +
         ' avgMs=' + (this.assetHits > 0 ? Math.round(this.assetMs / this.assetHits * 10) / 10 : 0) +
         ' miss=' + this.assetMiss + ' cached=' + this.assetCache.size);
+      // 释放预读缓存（内存优化：避免同一份数据的 native 副本常驻）
+      this.assetCache.clear();
       this.assetDumpTimer = -1;
     }, 10000);
   }
