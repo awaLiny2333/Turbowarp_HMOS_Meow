@@ -7,11 +7,11 @@
         "material": {
           "certpath": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001B0F0E0A5390678049E34482DFF45D2B20C3CAC83A52800560ACF70305A834A81C8F6008BA135CB5",
+          "keyPassword": "0000001BACC89577159ABCC80F1E0A9007BC3A397448A66F1D3D6AE6BA1658DEF5C11ADB5D632204C3FF68",
           "profile": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.p7b",
           "signAlg": "SHA256withECDSA",
           "storeFile": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.p12",
-          "storePassword": "0000001B56622F14C9D562359072B713FA4BF9D9F25B0BB613F1CC94FA339FBED256AC4CE62E299864C85A"
+          "storePassword": "0000001B6652316903D06A625D66F302BD572D9E3F8045792BE573ED6F05EBD08FB145F92B50DC7C380773"
         }
       }
     ],
