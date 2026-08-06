@@ -241,3 +241,7 @@ P0 数据安全：
 - 冷启动全链路：EntryAbility 时间戳 + 两阶段 editor-ready 检测（perf.log 落盘，逐段可查）
 - 已确认边界：ArkWeb JS 引擎（renderer 构建大项目 ~24.5s，vs Electron ~2.7x）+ 沙箱 IO 带宽（~85MB/s）
 - 资产：`entry/src/main/cpp/napi_init.cpp`（zip 重打包，已验证可编译运行，留作环境升级后复用）
+- Release 构建验证（2026-08-06）：页面加载 -7%（dom-content-loaded -130ms），
+  renderer 构建大项目（editor-ready 24.3s）与保存（11.5s）基本不变——
+  确认 ArkWeb 的 WebView JS 引擎性能与构建模式（debug/release）无关，
+  "引擎边界"在两种模式下同样成立。日常开发用 debug，发布/基准用 release。
