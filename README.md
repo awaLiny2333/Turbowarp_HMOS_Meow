@@ -100,9 +100,20 @@ node "C:/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw.js" --mode 
 
 ## GPL-3.0 合规
 
-- 本项目基于 [TurboWarp/desktop](https://github.com/TurboWarp/desktop)（GPL-3.0）的构建产物与源码接口移植。
+- 本项目基于 [TurboWarp/desktop](https://github.com/TurboWarp/desktop)（GPL-3.0，© TurboWarp 作者 GarboMuffin）的构建产物与源码接口移植。
 - 工程根 `LICENSE` 为 GPL-3.0 全文；随包分发的上游产物内保留 `LICENSE.turbowarp.txt`。
 - 分发本项目（含 HAP 内嵌上游构建产物）时须以 GPL-3.0 兼容方式提供完整源代码与署名。
+
+### 组件级许可声明
+
+- **编辑器 bundle**（`rawfile/editor/gui/`）：TurboWarp web 版构建产物（GPL-3.0），内含 Scratch 生态组件
+  （scratch-gui/vm/render/blocks 等，BSD-3-Clause，© MIT Media Lab / Scratch Foundation）及第三方 npm 库
+  （MIT/BSD/Apache/MPL，详见 `gui/index.js.LICENSE.txt` 随包保留的许可文本）。
+- **素材库**（`rawfile/editor/library-files/`）：源自 scratch-gui 仓库素材（随仓库 BSD-3-Clause 分发）。
+- **扩展库**（`rawfile/editor/extensions/`）：TurboWarp 扩展生态（turbo-warp/extensions），各扩展文件头自带
+  各自许可证声明（MIT / MPL-2.0 等），分发时保留原样。
+- **addons**（`rawfile/editor/addons/`）：源自 turbo-warp/addons（TurboWarp 生态，GPL-3.0）。
+- **字体**：随 bundle 内嵌（SIL OFL 系字体，仅内嵌子集使用）。
 
 ## 已知限制（见 shim-interface-notes.md §7）
 
