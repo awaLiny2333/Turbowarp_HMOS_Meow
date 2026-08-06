@@ -3,24 +3,24 @@
     "signingConfigs": [
       {
         "name": "default",
-        "type": "HarmonyOS",
         "material": {
-          "certpath": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.cer",
+          "storePassword": "00000020523736DF56EBF1678F09D3B8179BE775BDC4ADF4D9120F056F84F2951A6EFD7C50A93EF67523E604551B889F",
+          "certpath": "/storage/Users/currentUser/Documents/ohos/config/default_TurbowarpeowxooKVv5bc2rVMVMUcT1zhZy7fhBND-BXnFhnuODWGEg.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001BACC89577159ABCC80F1E0A9007BC3A397448A66F1D3D6AE6BA1658DEF5C11ADB5D632204C3FF68",
-          "profile": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.p7b",
+          "keyPassword": "00000020523736DF56EBF1678F09D3B8179BE775BDC4ADF4D9120F056F84F2951A6EFD7C50A93EF67523E604551B889F",
+          "profile": "/storage/Users/currentUser/Documents/ohos/config/default_TurbowarpeowxooKVv5bc2rVMVMUcT1zhZy7fhBND-BXnFhnuODWGEg.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\meowDUO\\.ohos\\config\\default_Turbowarpeow_s975wEmYR5WMKuwTcJ9erX0ezqHunPxRyMvmOrtaqnI=.p12",
-          "storePassword": "0000001B6652316903D06A625D66F302BD572D9E3F8045792BE573ED6F05EBD08FB145F92B50DC7C380773"
-        }
+          "storeFile": "/storage/Users/currentUser/Documents/ohos/config/default_TurbowarpeowxooKVv5bc2rVMVMUcT1zhZy7fhBND-BXnFhnuODWGEg.p12"
+        },
+        "type": "HarmonyOS"
       }
     ],
     "products": [
       {
         "name": "default",
         "signingConfig": "default",
-        "targetSdkVersion": "6.1.1(24)",
-        "compatibleSdkVersion": "6.1.1(24)",
+        "targetSdkVersion": "6.1.0(23)",
+        "compatibleSdkVersion": "6.1.0(23)",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "strictMode": {
@@ -32,7 +32,7 @@
     ],
     "buildModeSet": [
       {
-        "name": "debug",
+        "name": "debug"
       },
       {
         "name": "release"
