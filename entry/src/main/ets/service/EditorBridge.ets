@@ -313,17 +313,17 @@ export class EditorBridge {
       }
       // 3. 读 project.json（sb3 必需；非 zip/损坏 → 降级）
       const pjPath: string = destDir + '/project.json';
-      const pjStat = fs.statSync(pjPath);
+      const pjStat: fs.Stat = await fs.stat(pjPath);
       if (pjStat.size <= 0 || pjStat.size > 64 * 1024 * 1024) {
         throw new Error('project.json invalid size');
       }
       const pjBuf: ArrayBuffer = new ArrayBuffer(pjStat.size);
-      const pjFile: fs.File = fs.openSync(pjPath, fs.OpenMode.READ_ONLY);
+      const pjFile: fs.File = await fs.open(pjPath, fs.OpenMode.READ_ONLY);
       let pjRead: number = 0;
       try {
-        pjRead = fs.readSync(pjFile.fd, pjBuf);
+        pjRead = await fs.read(pjFile.fd, pjBuf);
       } finally {
-        fs.closeSync(pjFile);
+        await fs.close(pjFile);
       }
       if (pjRead !== pjStat.size) {
         throw new Error('project.json short read');
